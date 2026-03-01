@@ -21,7 +21,10 @@ setup(
     entry_points={
         'console_scripts': [
             "surface_detection = surface_detector.surface_detection:main",
+            "circle_detection = surface_detector.circle_detection:main",
             "static_transform_publisher = surface_detector.static_transform_publisher:main",
+            "test_srv = surface_detector.test_srv:main",
+            "test_client = surface_detector.test_client:main",
         ],
     },
 )

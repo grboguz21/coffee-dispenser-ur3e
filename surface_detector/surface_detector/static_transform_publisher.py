@@ -11,7 +11,7 @@ class StaticTransformPublisher:
         static_transform_stamped = TransformStamped()
         static_transform_stamped.header.stamp = self.node.get_clock().now().to_msg()
         static_transform_stamped.header.frame_id = 'base_link'
-        static_transform_stamped.child_frame_id = 'wrist_rgbd_camera_depth_frame'
+        static_transform_stamped.child_frame_id = 'wrist_rgbd_camera_depth_optical_frame'
         
         # # # ros2 run tf2_ros tf2_echo base_link wrist_rgbd_camera_depth_frame
         # # - Translation: [-0.238, -0.300, 0.200]

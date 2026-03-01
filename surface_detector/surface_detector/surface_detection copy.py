@@ -65,7 +65,7 @@ class SurfaceDetection(Node):
                 cloud, 
                 min_x=-0.75, max_x=-0.20,
                 min_y=-0.25, max_y=0.25,
-                min_z=-0.59, max_z=-0.50
+                min_z=-0.55, max_z=-0.50
             )
 
             if filtered_cloud is None or filtered_cloud.size == 0:
@@ -79,10 +79,18 @@ class SurfaceDetection(Node):
             # Clustering: Identify clusters corresponding to benches
             bench_clusters, surface_centroids, cluster_dimensions = self.extract_clusters(plane_cloud)
             # Publish the detected bench clusters as markers
-            self.pub_surface_marker(surface_centroids, cluster_dimensions)
+
+            self.pub_surface_marker(surface_centroids, cluster_dimensions, marker_type='cube')
+            # self.pub_surface_marker(surface_centroids, cluster_dimensions, marker_type='cylinder')
 
             # Publish detected surface information
             self.pub_surface_detected(surface_centroids, cluster_dimensions)
+
+            hole_centers = self.find_holes_pcl(plane_cloud)
+            if hole_centers:
+                self.pub_hole_markers(hole_centers)
+                self.get_logger().info(f"{len(hole_centers)} adet delik tespit edildi.")
+
 
         except (TransformException, ConnectivityException) as e:
             self.get_logger().error(f"Transform lookup failed: {e}")
@@ -165,7 +173,7 @@ class SurfaceDetection(Node):
         seg = cloud.make_segmenter()
         seg.set_model_type(pcl.SACMODEL_PLANE)
         seg.set_method_type(pcl.SAC_RANSAC)
-        seg.set_distance_threshold(0.01)
+        seg.set_distance_threshold(0.05)
         indices, coefficients = seg.segment()
 
         plane_cloud = cloud.extract(indices)
@@ -199,32 +207,51 @@ class SurfaceDetection(Node):
 
         return bench_clusters, cluster_centroids, cluster_dimensions
 
-    def pub_surface_marker(self, surface_centroids: List[List[float]], surface_dimensions: List[List[float]]) -> None:
-        """Publishes the detected bench plane as cube markers"""
+    def pub_surface_marker(self, surface_centroids: List[List[float]], 
+                        surface_dimensions: List[List[float]],
+                        marker_type: str = 'cube') -> None:
+        """
+        Publishes the detected clusters as markers.
+        marker_type: 'cube' or 'cylinder'
+        """
         marker_array = MarkerArray()
-        surface_thickness = 0.05
-
+        
         for idx, (centroid, dimensions) in enumerate(zip(surface_centroids, surface_dimensions)):
-            cube_marker = Marker()
-            cube_marker.header.frame_id = "base_link"
-            cube_marker.header.stamp = self.get_clock().now().to_msg()
-            cube_marker.id = idx
-            cube_marker.type = Marker.CUBE
-            cube_marker.action = Marker.ADD
-            cube_marker.pose.position.x = centroid[0]
-            cube_marker.pose.position.y = centroid[1]
-            cube_marker.pose.position.z = centroid[2] - surface_thickness / 2  
-            cube_marker.pose.orientation.w = 1.0
+            marker = Marker()
+            marker.header.frame_id = "base_link"
+            marker.header.stamp = self.get_clock().now().to_msg()
+            marker.id = idx
+            marker.action = Marker.ADD
+            
+            # Marker tipi
+            if marker_type.lower() == 'cylinder':
+                marker.type = Marker.CYLINDER
+                marker.scale.x = 0.02  # çap
+                marker.scale.y = 0.02
+                marker.scale.z = 0.05  # yükseklik
+                marker.pose.position.z = centroid[2]  # silindirin merkezini koru
+                marker.color.r = 1.0
+                marker.color.g = 0.0
+                marker.color.b = 0.0
+                marker.color.a = 1.0
+            else:  # cube
+                marker.type = Marker.CUBE
+                surface_thickness = 0.05
+                marker.scale.x = float(dimensions[0])
+                marker.scale.y = float(dimensions[1])
+                marker.scale.z = surface_thickness
+                marker.pose.position.z = centroid[2] - surface_thickness / 2
+                marker.color.r = 0.0
+                marker.color.g = 1.0
+                marker.color.b = 0.0
+                marker.color.a = 0.5
 
-            cube_marker.scale.x = float(dimensions[0])
-            cube_marker.scale.y = float(dimensions[1])
-            cube_marker.scale.z = surface_thickness
+            # Marker pozisyon
+            marker.pose.position.x = centroid[0]
+            marker.pose.position.y = centroid[1]
+            marker.pose.orientation.w = 1.0  # dik eksen varsayımı
 
-            cube_marker.color.r = 0.0
-            cube_marker.color.g = 1.0
-            cube_marker.color.b = 0.0
-            cube_marker.color.a = 0.5  
-            marker_array.markers.append(cube_marker)
+            marker_array.markers.append(marker)
 
         self.surface_pub.publish(marker_array)
 
@@ -240,6 +267,117 @@ class SurfaceDetection(Node):
             surface_msg.width = dimension[1]
             self.surface_detected_pub.publish(surface_msg)
 
+    def find_holes_pcl(self, plane_cloud: pcl.PointCloud) -> List[List[float]]:
+            """
+            Düzlem içindeki boşlukları (delikleri) plaka merkezine olan 
+            uzaklığa göre filtreleyerek ve NumPy ile hızlıca bulur.
+            """
+            points = np.asarray(plane_cloud)
+            if points.shape[0] < 10:
+                self.get_logger().warn("Düzlemde yeterli nokta yok, delik aranmıyor.")
+                return []
+
+            # --- OPTİMİZE EDİLMİŞ PARAMETRELER ---
+            grid_res = 0.010         # 1.0 cm (Daha hassas tarama)
+            search_radius = 0.015    # 1.5 cm (Deliğin içindeki boşluğu yakalamak için ideal)
+            search_radius_sq = search_radius**2
+            
+            # PLAKA SINIRI: Merkezin bu kadar uzağından sonrasını (köşeleri) dikkate almaz.
+            # Görseldeki sahte kırmızı markerlardan kurtulmak için 0.11 (11cm) idealdir.
+            plate_limit_radius = 0.15 
+            plate_limit_radius_sq = plate_limit_radius**2
+            # ------------------------------------
+
+            # Düzlem merkezi ve yüksekliği
+            plane_centroid = np.mean(points, axis=0)
+            min_x, max_x = np.min(points[:, 0]), np.max(points[:, 0])
+            min_y, max_y = np.min(points[:, 1]), np.max(points[:, 1])
+            avg_z = plane_centroid[2]
+
+            self.get_logger().info(f"Plaka Merkezi: X={plane_centroid[0]:.2f}, Y={plane_centroid[1]:.2f}")
+
+            hole_candidates = []
+            x_range = np.arange(min_x, max_x, grid_res)
+            y_range = np.arange(min_y, max_y, grid_res)
+            plane_xy = points[:, :2]
+
+            for x in x_range:
+                for y in y_range:
+                    current_pos = np.array([x, y])
+                    
+                    # 1. ADIM: Köşelerdeki sahte boşlukları ele (Dairesel maskeleme)
+                    dist_to_center_sq = np.sum((current_pos - plane_centroid[:2])**2)
+                    if dist_to_center_sq > plate_limit_radius_sq:
+                        continue # Plaka dışındaki (köşelerdeki) boşlukları atla
+
+                    # 2. ADIM: Bu noktada gerçek veri var mı kontrol et
+                    dists_sq = np.sum((plane_xy - current_pos)**2, axis=1)
+                    
+                    # Eğer en yakın nokta bile search_radius'tan uzaksa, burası bir deliktir
+                    if np.min(dists_sq) > search_radius_sq:
+                        hole_candidates.append([x, y, avg_z])
+
+            self.get_logger().info(f"Güvenli bölgede {len(hole_candidates)} adet aday boşluk hücresi bulundu.")
+
+            if not hole_candidates:
+                return []
+
+            # Kümeleme (Clustering) - Delik merkezlerini ayrıştır
+            hole_cloud = pcl.PointCloud()
+            hole_cloud.from_array(np.array(hole_candidates, dtype=np.float32))
+            
+            tree = hole_cloud.make_kdtree()
+            ec = hole_cloud.make_EuclideanClusterExtraction()
+            ec.set_ClusterTolerance(0.04) # 4 cm içindeki boşluk noktalarını birleştir
+            ec.set_MinClusterSize(2)      # Az nokta olsa bile (küçük delik) kaçırma
+            ec.set_MaxClusterSize(500)
+            ec.set_SearchMethod(tree)
+            
+            cluster_indices = ec.Extract()
+            
+            self.get_logger().info(f"Filtreleme sonrası {len(cluster_indices)} adet delik tespit edildi.")
+
+            hole_centroids = []
+            for i, indices in enumerate(cluster_indices):
+                cluster = hole_cloud.extract(indices)
+                centroid = np.mean(np.asarray(cluster), axis=0)
+                hole_centroids.append(centroid.tolist())
+                self.get_logger().info(f"Delik #{i+1} Konumu: {centroid[0]:.3f}, {centroid[1]:.3f}, {centroid[2]:.3f}")
+                
+            return hole_centroids
+
+
+
+    def pub_hole_markers(self, hole_centers: List[List[float]]) -> None:
+        """Tespit edilen delik merkezlerini RViz'de kırmızı kürelerle gösterir."""
+        marker_array = MarkerArray()
+        
+        for idx, center in enumerate(hole_centers):
+            marker = Marker()
+            marker.header.frame_id = "base_link"
+            marker.header.stamp = self.get_clock().now().to_msg()
+            marker.id = 1000 + idx # Düzlem markerlarıyla ID çakışmasın
+            marker.type = Marker.SPHERE
+            marker.action = Marker.ADD
+            
+            marker.pose.position.x = center[0]
+            marker.pose.position.y = center[1]
+            marker.pose.position.z = center[2]
+            
+            # Marker boyutu (RViz'de görünürlük için 4cm çap)
+            marker.scale.x = 0.04
+            marker.scale.y = 0.04
+            marker.scale.z = 0.04
+            
+            # Renk: Parlak Kırmızı
+            marker.color.r = 1.0
+            marker.color.g = 0.0
+            marker.color.b = 0.0
+            marker.color.a = 1.0
+            
+            marker_array.markers.append(marker)
+
+        self.surface_pub.publish(marker_array)
 def main(args=None) -> None:
     rclpy.init(args=args)
     surface_detection = SurfaceDetection()

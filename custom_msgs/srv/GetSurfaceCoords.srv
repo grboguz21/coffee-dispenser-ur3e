@@ -1,0 +1,5 @@
+# Request (Boş)
+---
+bool success
+geometry_msgs/Point[] centers
+string message

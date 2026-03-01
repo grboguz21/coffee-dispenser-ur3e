@@ -3,7 +3,7 @@ from rclpy.node import Node
 from sensor_msgs.msg import PointCloud2
 from visualization_msgs.msg import Marker, MarkerArray
 from std_msgs.msg import Header
-from sensor_msgs_py import point_cloud2 # Dönüşümler için gerekli
+from sensor_msgs_py import point_cloud2 
 import pcl
 import numpy as np
 import tf2_ros
@@ -11,6 +11,8 @@ from tf2_ros import TransformException, ConnectivityException
 from custom_msgs.msg import DetectedSurfaces
 from typing import List, Tuple, Union
 
+from custom_msgs.srv import GetSurfaceCoords
+from geometry_msgs.msg import Point
 
 class SurfaceDetection(Node):
     def __init__(self) -> None:
@@ -18,8 +20,16 @@ class SurfaceDetection(Node):
         self.pc_sub = self.create_subscription(
             PointCloud2,
             '/wrist_rgbd_depth_sensor/points',
-            self.callback,
+            self.cloud_listener_callback,
             10)
+        
+        self.latest_msg = None
+        self.srv = self.create_service(
+            GetSurfaceCoords, 
+            'get_surface_info', 
+            self.handle_get_surface_request)
+
+
         self.surface_pub = self.create_publisher(
             MarkerArray,
             'barista_markers',
@@ -38,6 +48,77 @@ class SurfaceDetection(Node):
         self.marker_id = 0
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
+
+    def cloud_listener_callback(self, msg: PointCloud2):
+        # Bu fonksiyon saniyede 30 kere çalışır ama işlem yapmaz, sadece kaydeder.
+        self.latest_msg = msg
+
+
+
+    def handle_get_surface_request(self, request, response):
+        """
+        Client istek attığında çalışan, tüm delikleri liste olarak dönen ana metod.
+        """
+        self.get_logger().info("Tüm deliklerin koordinatları hesaplanıyor...")
+
+        # 1. Kamera verisi var mı kontrolü
+        if self.latest_msg is None:
+            response.success = False
+            response.message = "Hata: Kamera verisi henüz gelmedi!"
+            return response
+
+        try:
+            # 2. ROS mesajını PCL formatına çevir (TF dönüşümü dahil)
+            cloud = self.from_ros_msg(self.latest_msg)
+            if cloud is None:
+                response.success = False
+                response.message = "Hata: Nokta bulutu dönüştürülemedi."
+                return response
+
+            # 3. ROI Filtreleme (Belirlediğin masaya/yüzeye odaklan)
+            filtered_cloud = self.filter_cloud(cloud, -0.75, -0.20, -0.25, 0.25, -0.55, -0.50)
+            if filtered_cloud is None or filtered_cloud.size == 0:
+                response.success = False
+                response.message = "Hata: ROI bölgesinde veri bulunamadı."
+                return response
+
+            # (Opsiyonel) Filtrelenmiş bulutu RViz'de görmek için yayınla
+            self.publish_filtered_cloud(filtered_cloud)
+
+            # 4. Düzlem Tespiti (RANSAC)
+            _, _, plane_cloud = self.extract_plane(filtered_cloud)
+
+            # 5. Delik Tespiti (Grid Tarama ve Kümeleme)
+            hole_centers = self.find_holes_pcl(plane_cloud)
+
+            if hole_centers:
+                # --- LİSTE OLUŞTURMA BAŞLIYOR ---
+                point_list = []
+                for center in hole_centers:
+                    p = Point()
+                    p.x = float(center[0])
+                    p.y = float(center[1])
+                    p.z = float(center[2])
+                    point_list.append(p)
+                
+                # Cevabı doldur
+                response.success = True
+                response.centers = point_list # .srv dosyasındaki Point[] alanı
+                response.message = f"Başarılı: {len(hole_centers)} adet delik koordinatı gönderildi."
+                
+                # RViz markerlarını güncelle
+                self.pub_hole_markers(hole_centers)
+                self.get_logger().info(f"Toplam {len(hole_centers)} delik istemciye gönderiliyor.")
+            else:
+                response.success = False
+                response.message = "Düzlem bulundu fakat delik tespit edilemedi."
+
+        except Exception as e:
+            self.get_logger().error(f"Handle Metodunda Kritik Hata: {e}")
+            response.success = False
+            response.message = f"Sistem Hatası: {str(e)}"
+
+        return response
 
 
     def callback(self, msg: PointCloud2) -> None:
@@ -342,7 +423,7 @@ class SurfaceDetection(Node):
                 cluster = hole_cloud.extract(indices)
                 centroid = np.mean(np.asarray(cluster), axis=0)
                 hole_centroids.append(centroid.tolist())
-                self.get_logger().info(f"Delik #{i+1} Konumu: {centroid[0]:.3f}, {centroid[1]:.3f}")
+                self.get_logger().info(f"Delik #{i+1} Konumu: {centroid[0]:.3f}, {centroid[1]:.3f}, {centroid[2]:.3f}")
                 
             return hole_centroids
 
