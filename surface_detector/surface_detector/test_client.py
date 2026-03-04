@@ -9,9 +9,9 @@ class SurfaceClient(Node):
         self.client = self.create_client(GetSurfaceCoords, 'get_surface_info')
         
         while not self.client.wait_for_service(timeout_sec=1.0):
-            self.get_logger().info('Servis bekleniyor...')
+            self.get_logger().info('waiting for services...')
         
-        self.get_logger().info('Servis hazır, delik verileri isteniyor...')
+        self.get_logger().info('Service is ready, requesting hole coordinates...')
 
     def send_request(self):
         req = GetSurfaceCoords.Request()
@@ -25,45 +25,43 @@ def main():
     response = client_node.send_request()
 
     if response is not None and response.success:
-        client_node.get_logger().info(f"Toplam {len(response.centers)} delik analiz ediliyor...")
+        client_node.get_logger().info(f"{len(response.centers)} number of holes analyzing...")
         
-        bos_delikler = []
+        empty_holes = []
         
-        # --- TÜM DELİKLERİN LİSTELENMESİ ---
         print("\n" + "="*70)
-        print(f"{'NO':<5} | {'DURUM':<10} | {'KOORDİNATLAR (X, Y, Z)'}")
+        print(f"{'NO':<5} | {'Status':<10} | {'COORDINATES (X, Y, Z)'}")
         print("-" * 70)
 
         for i, point in enumerate(response.centers):
-            # Rastgele etiketleme simülasyonu
-            durum = random.choice(["Dolu", "Boş"])
+            # Random classify
+            durum = random.choice(["Filled", "Empty"])
             
             coords = f"[{point.x:8.4f}, {point.y:8.4f}, {point.z:8.4f}]"
             print(f"#{i+1:<4} | {durum:<10} | {coords}")
             
-            if durum == "Boş":
-                # Sadece boş olanları seçim listesine ekle
-                bos_delikler.append((i+1, point))
+            if durum == "Empty":
+                # add empty holes to the list
+                empty_holes.append((i+1, point))
         
         print("="*70)
 
-        # --- SEÇİLEN HEDEFİN YAZDIRILMASI ---
-        if bos_delikler:
-            # Boş olanlar arasından rastgele bir seçim yap
-            secilen_no, secilen_nokta = random.choice(bos_delikler)
+        if empty_holes:
+            # Random selection
+            selected_no, selected_point = random.choice(empty_holes)
             
-            print(f"\n🎯 HEDEF SEÇİLDİ (Gidilecek Boş Delik):")
-            print(f"   Seçilen Delik No : {secilen_no}")
-            print(f"   Hedef X          : {secilen_nokta.x:.4f}")
-            print(f"   Hedef Y          : {secilen_nokta.y:.4f}")
-            print(f"   Hedef Z          : {secilen_nokta.z:.4f}")
+            print(f"\n🎯 TARGET DETECTED:")
+            print(f"   Selected Hole Number : {selected_no}")
+            print(f"   Target X              : {selected_point.x:.4f}")
+            print(f"   Target Y              : {selected_point.y:.4f}")
+            print(f"   Target Z              : {selected_point.z:.4f}")
             print("-" * 40)
-            client_node.get_logger().info(f"Hüküm verildi: #{secilen_no} nolu deliğe operasyon başlıyor.")
+            client_node.get_logger().info(f"Going to: #{selected_no} hole.")
         else:
-            client_node.get_logger().warn("⚠️ KRİTİK: Tüm delikler dolu, seçilecek boş yer kalmadı!")
+            client_node.get_logger().warn("⚠️ WARN: All the holes are filled!")
 
     else:
-        client_node.get_logger().error("Servis çağrısı başarısız oldu veya yanıt gelmedi.")
+        client_node.get_logger().error("Service requesting error!")
 
     client_node.destroy_node()
     rclpy.shutdown()

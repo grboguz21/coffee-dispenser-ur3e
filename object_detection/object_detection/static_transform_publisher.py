@@ -13,13 +13,26 @@ class StaticTransformPublisher:
         static_transform_stamped.header.frame_id = 'base_link'
         static_transform_stamped.child_frame_id = 'wrist_rgbd_camera_depth_optical_frame'
         
-        static_transform_stamped.transform.translation.x = 0.338
-        static_transform_stamped.transform.translation.y = 0.450
-        static_transform_stamped.transform.translation.z = 0.100
-        static_transform_stamped.transform.rotation.x = 0.000
-        static_transform_stamped.transform.rotation.y = 0.866
-        static_transform_stamped.transform.rotation.z = -0.500
-        static_transform_stamped.transform.rotation.w = 0.000
+        # static_transform_stamped.transform.translation.x = 0.338
+        # static_transform_stamped.transform.translation.y = 0.450
+        # static_transform_stamped.transform.translation.z = 0.100
+        # static_transform_stamped.transform.rotation.x = 0.000
+        # static_transform_stamped.transform.rotation.y = 0.866
+        # static_transform_stamped.transform.rotation.z = -0.500
+        # static_transform_stamped.transform.rotation.w = 0.000
+
+        # Translation (Simülasyondan gelen birebir değerler)
+        static_transform_stamped.transform.translation.x = -0.238
+        static_transform_stamped.transform.translation.y = -0.300
+        static_transform_stamped.transform.translation.z = 0.200
+
+        # Rotation (Simülasyondan gelen Quaternion değerleri)
+        static_transform_stamped.transform.rotation.x = 0.966
+        static_transform_stamped.transform.rotation.y = 0.000
+        static_transform_stamped.transform.rotation.z = -0.000
+        static_transform_stamped.transform.rotation.w = -0.259
+
+
         # Publish the static transform
         self.broadcaster.sendTransform(static_transform_stamped)
 

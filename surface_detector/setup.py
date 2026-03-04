@@ -25,6 +25,7 @@ setup(
             "static_transform_publisher = surface_detector.static_transform_publisher:main",
             "test_srv = surface_detector.test_srv:main",
             "test_client = surface_detector.test_client:main",
+            "surface_detection_real = surface_detector.surface_detection_real:main",
         ],
     },
 )

@@ -29,9 +29,18 @@ class YoloHoleClient(Node):
         
         self.get_logger().info('Servis hazır, delikler isteniyor...')
 
+
     def publish_callback(self):
-        """Seçilen hedefi RViz'de sürekli yayınlar."""
+        """Seçilen hedefi RViz'de yayınlar ve terminale log basar."""
         if self.chosen_point is not None:
+            # # --- LOG YAZDIRMA ---
+            # # Terminale anlık koordinatları tek satırda basar
+            # self.get_logger().info(
+            #     f"🎯 HEDEF YAYINLANIYOR -> X: {self.chosen_point.x:.4f} | "
+            #     f"Y: {self.chosen_point.y:.4f} | Z: {self.chosen_point.z:.4f}"
+            # )
+
+            # --- MEVCUT MARKER YAYINLAMA ---
             marker = Marker()
             marker.header.frame_id = "base_link"
             marker.header.stamp = self.get_clock().now().to_msg()
@@ -40,24 +49,20 @@ class YoloHoleClient(Node):
             marker.type = Marker.SPHERE
             marker.action = Marker.ADD
             
-            # Koordinatları ata
             marker.pose.position.x = self.chosen_point.x
             marker.pose.position.y = self.chosen_point.y
             marker.pose.position.z = self.chosen_point.z
             marker.pose.orientation.w = 1.0
             
-            # Boyut: 8cm (Fark edilmesi için büyük)
             marker.scale.x = 0.1
             marker.scale.y = 0.1
             marker.scale.z = 0.1
             
-            # Renk: Parlak Turkuaz (Cyan)
             marker.color.r = 0.0
             marker.color.g = 1.0
             marker.color.b = 1.0
-            marker.color.a = 1.0 # Opaklık
+            marker.color.a = 1.0 
             
-            # Marker ömrü: Timer 1 saniyede bir çalıştığı için 1.5 saniye ideal
             marker.lifetime = Duration(seconds=1.5).to_msg()
             
             self.marker_pub.publish(marker)

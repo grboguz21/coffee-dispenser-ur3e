@@ -13,6 +13,8 @@ class StaticTransformPublisher:
         static_transform_stamped.header.frame_id = 'base_link'
         static_transform_stamped.child_frame_id = 'wrist_rgbd_camera_depth_optical_frame'
         
+
+        # ros2 topic echo /wrist_rgbd_depth_sensor/points --field header.frame_id
         # # # ros2 run tf2_ros tf2_echo base_link wrist_rgbd_camera_depth_frame
         # # - Translation: [-0.238, -0.300, 0.200]
         # # - Rotation: in Quaternion [-0.354, 0.354, 0.612, 0.612]
@@ -20,6 +22,7 @@ class StaticTransformPublisher:
         static_transform_stamped.transform.translation.x = -0.238
         static_transform_stamped.transform.translation.y = -0.300
         static_transform_stamped.transform.translation.z = 0.200
+
         static_transform_stamped.transform.rotation.x = -0.354
         static_transform_stamped.transform.rotation.y = 0.354
         static_transform_stamped.transform.rotation.z = 0.612

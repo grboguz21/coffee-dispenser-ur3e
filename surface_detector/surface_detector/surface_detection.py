@@ -39,7 +39,7 @@ class SurfaceDetection(Node):
             'surface_detected',
             10)
         
-        # Filtrelenmiş bulutu yayınlamak için yeni publisher
+        # filtered cloud
         self.filtered_pc_pub = self.create_publisher(
             PointCloud2,
             '/debug/filtered_cloud',
@@ -49,50 +49,41 @@ class SurfaceDetection(Node):
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
 
+        self.get_logger().info("Surface detection service has been started!")
+
     def cloud_listener_callback(self, msg: PointCloud2):
-        # Bu fonksiyon saniyede 30 kere çalışır ama işlem yapmaz, sadece kaydeder.
         self.latest_msg = msg
 
 
 
     def handle_get_surface_request(self, request, response):
-        """
-        Client istek attığında çalışan, tüm delikleri liste olarak dönen ana metod.
-        """
-        self.get_logger().info("Tüm deliklerin koordinatları hesaplanıyor...")
+        self.get_logger().info("Calculating the hole coordinates...")
 
-        # 1. Kamera verisi var mı kontrolü
         if self.latest_msg is None:
             response.success = False
-            response.message = "Hata: Kamera verisi henüz gelmedi!"
+            response.message = "Error: Frame is empty!"
             return response
 
         try:
-            # 2. ROS mesajını PCL formatına çevir (TF dönüşümü dahil)
             cloud = self.from_ros_msg(self.latest_msg)
             if cloud is None:
                 response.success = False
-                response.message = "Hata: Nokta bulutu dönüştürülemedi."
+                response.message = "Error: PCL transformation error!"
                 return response
 
-            # 3. ROI Filtreleme (Belirlediğin masaya/yüzeye odaklan)
             filtered_cloud = self.filter_cloud(cloud, -0.75, -0.20, -0.25, 0.25, -0.55, -0.50)
             if filtered_cloud is None or filtered_cloud.size == 0:
                 response.success = False
-                response.message = "Hata: ROI bölgesinde veri bulunamadı."
+                response.message = "Error: ROI not found!"
                 return response
 
-            # (Opsiyonel) Filtrelenmiş bulutu RViz'de görmek için yayınla
             self.publish_filtered_cloud(filtered_cloud)
 
-            # 4. Düzlem Tespiti (RANSAC)
             _, _, plane_cloud = self.extract_plane(filtered_cloud)
 
-            # 5. Delik Tespiti (Grid Tarama ve Kümeleme)
             hole_centers = self.find_holes_pcl(plane_cloud)
 
             if hole_centers:
-                # --- LİSTE OLUŞTURMA BAŞLIYOR ---
                 point_list = []
                 for center in hole_centers:
                     p = Point()
@@ -101,22 +92,20 @@ class SurfaceDetection(Node):
                     p.z = float(center[2])
                     point_list.append(p)
                 
-                # Cevabı doldur
                 response.success = True
-                response.centers = point_list # .srv dosyasındaki Point[] alanı
-                response.message = f"Başarılı: {len(hole_centers)} adet delik koordinatı gönderildi."
+                response.centers = point_list # .srv
+                response.message = f"Success: {len(hole_centers)} number of holes detected!"
                 
-                # RViz markerlarını güncelle
                 self.pub_hole_markers(hole_centers)
-                self.get_logger().info(f"Toplam {len(hole_centers)} delik istemciye gönderiliyor.")
+                # self.get_logger().info(f"{len(hole_centers)} number of holes")
             else:
                 response.success = False
-                response.message = "Düzlem bulundu fakat delik tespit edilemedi."
+                response.message = "Surface detected but there are not any holes detected !"
 
         except Exception as e:
-            self.get_logger().error(f"Handle Metodunda Kritik Hata: {e}")
+            self.get_logger().error(f"Handle Error: {e}")
             response.success = False
-            response.message = f"Sistem Hatası: {str(e)}"
+            response.message = f"System Error: {str(e)}"
 
         return response
 
@@ -131,10 +120,10 @@ class SurfaceDetection(Node):
             if cloud is None:
                 return
 
-            # # 2. ROI (Region of Interest) Filtreleme
-            # # X: 0.2 ile 1.1 arası (Robotun önü)
-            # # Y: -0.3 ile 0.3 arası (Robotun tam orta hattı)
-            # # Z: -0.6 ile -0.1 arası (Masa yüksekliği)
+            # # 2. ROI (Region of Interest) Filter
+            # # X: 0.2 ile 1.1 arası (front)
+            # # Y: -0.3 ile 0.3 arası (middle)
+            # # Z: -0.6 ile -0.1 arası (table height)
             # filtered_cloud = self.filter_cloud(
             #     cloud,
             #     min_x=-0.75, max_x=-0.20,
@@ -152,7 +141,6 @@ class SurfaceDetection(Node):
             if filtered_cloud is None or filtered_cloud.size == 0:
                 return
 
-            # 2. Filtrelenmiş bulutu PointCloud2 olarak yayınla
             self.publish_filtered_cloud(filtered_cloud)
 
             # Segmentation: Plane extraction
@@ -170,7 +158,7 @@ class SurfaceDetection(Node):
             hole_centers = self.find_holes_pcl(plane_cloud)
             if hole_centers:
                 self.pub_hole_markers(hole_centers)
-                self.get_logger().info(f"{len(hole_centers)} adet delik tespit edildi.")
+                self.get_logger().info(f"{len(hole_centers)} number of holes detected!")
 
 
         except (TransformException, ConnectivityException) as e:
@@ -179,12 +167,10 @@ class SurfaceDetection(Node):
             self.get_logger().error(f"Error in callback: {e}")
 
     def publish_filtered_cloud(self, pcl_cloud):
-        """PCL bulutunu PointCloud2 mesajına çevirip yayınlar"""
         header = Header()
         header.stamp = self.get_clock().now().to_msg()
         header.frame_id = 'base_link'
         
-        # PCL'den numpy array'e, oradan ROS mesajına
         points = np.asarray(pcl_cloud)
         ros_msg = point_cloud2.create_cloud_xyz32(header, points)
         self.filtered_pc_pub.publish(ros_msg)
@@ -304,13 +290,13 @@ class SurfaceDetection(Node):
             marker.id = idx
             marker.action = Marker.ADD
             
-            # Marker tipi
+            # Marker type
             if marker_type.lower() == 'cylinder':
                 marker.type = Marker.CYLINDER
-                marker.scale.x = 0.02  # çap
+                marker.scale.x = 0.02  
                 marker.scale.y = 0.02
-                marker.scale.z = 0.05  # yükseklik
-                marker.pose.position.z = centroid[2]  # silindirin merkezini koru
+                marker.scale.z = 0.05  
+                marker.pose.position.z = centroid[2]  
                 marker.color.r = 1.0
                 marker.color.g = 0.0
                 marker.color.b = 0.0
@@ -327,10 +313,10 @@ class SurfaceDetection(Node):
                 marker.color.b = 0.0
                 marker.color.a = 0.5
 
-            # Marker pozisyon
+            # Marker position
             marker.pose.position.x = centroid[0]
             marker.pose.position.y = centroid[1]
-            marker.pose.orientation.w = 1.0  # dik eksen varsayımı
+            marker.pose.orientation.w = 1.0   
 
             marker_array.markers.append(marker)
 
@@ -349,33 +335,27 @@ class SurfaceDetection(Node):
             self.surface_detected_pub.publish(surface_msg)
 
     def find_holes_pcl(self, plane_cloud: pcl.PointCloud) -> List[List[float]]:
-            """
-            Düzlem içindeki boşlukları (delikleri) plaka merkezine olan 
-            uzaklığa göre filtreleyerek ve NumPy ile hızlıca bulur.
-            """
+  
             points = np.asarray(plane_cloud)
             if points.shape[0] < 10:
-                self.get_logger().warn("Düzlemde yeterli nokta yok, delik aranmıyor.")
+                self.get_logger().warn("Number of point is not enough !")
                 return []
 
-            # --- OPTİMİZE EDİLMİŞ PARAMETRELER ---
-            grid_res = 0.010         # 1.0 cm (Daha hassas tarama)
-            search_radius = 0.015    # 1.5 cm (Deliğin içindeki boşluğu yakalamak için ideal)
+            grid_res = 0.010         
+            search_radius = 0.015    
             search_radius_sq = search_radius**2
             
-            # PLAKA SINIRI: Merkezin bu kadar uzağından sonrasını (köşeleri) dikkate almaz.
-            # Görseldeki sahte kırmızı markerlardan kurtulmak için 0.11 (11cm) idealdir.
+            
             plate_limit_radius = 0.15 
             plate_limit_radius_sq = plate_limit_radius**2
             # ------------------------------------
 
-            # Düzlem merkezi ve yüksekliği
             plane_centroid = np.mean(points, axis=0)
             min_x, max_x = np.min(points[:, 0]), np.max(points[:, 0])
             min_y, max_y = np.min(points[:, 1]), np.max(points[:, 1])
             avg_z = plane_centroid[2]
 
-            self.get_logger().info(f"Plaka Merkezi: X={plane_centroid[0]:.2f}, Y={plane_centroid[1]:.2f}")
+            self.get_logger().info(f"Plate Center: X={plane_centroid[0]:.2f}, Y={plane_centroid[1]:.2f}")
 
             hole_candidates = []
             x_range = np.arange(min_x, max_x, grid_res)
@@ -386,58 +366,56 @@ class SurfaceDetection(Node):
                 for y in y_range:
                     current_pos = np.array([x, y])
                     
-                    # 1. ADIM: Köşelerdeki sahte boşlukları ele (Dairesel maskeleme)
+                    # 1. step: maskinf
                     dist_to_center_sq = np.sum((current_pos - plane_centroid[:2])**2)
                     if dist_to_center_sq > plate_limit_radius_sq:
-                        continue # Plaka dışındaki (köşelerdeki) boşlukları atla
+                        continue 
 
-                    # 2. ADIM: Bu noktada gerçek veri var mı kontrol et
+                    # 2. step: data validation
                     dists_sq = np.sum((plane_xy - current_pos)**2, axis=1)
                     
-                    # Eğer en yakın nokta bile search_radius'tan uzaksa, burası bir deliktir
                     if np.min(dists_sq) > search_radius_sq:
                         hole_candidates.append([x, y, avg_z])
 
-            self.get_logger().info(f"Güvenli bölgede {len(hole_candidates)} adet aday boşluk hücresi bulundu.")
+            self.get_logger().info(f"Safe Area: {len(hole_candidates)} hole member.")
 
             if not hole_candidates:
                 return []
 
-            # Kümeleme (Clustering) - Delik merkezlerini ayrıştır
+            # (Clustering) 
             hole_cloud = pcl.PointCloud()
             hole_cloud.from_array(np.array(hole_candidates, dtype=np.float32))
             
             tree = hole_cloud.make_kdtree()
             ec = hole_cloud.make_EuclideanClusterExtraction()
-            ec.set_ClusterTolerance(0.04) # 4 cm içindeki boşluk noktalarını birleştir
-            ec.set_MinClusterSize(2)      # Az nokta olsa bile (küçük delik) kaçırma
+            ec.set_ClusterTolerance(0.04)  
+            ec.set_MinClusterSize(2)       
             ec.set_MaxClusterSize(500)
             ec.set_SearchMethod(tree)
             
             cluster_indices = ec.Extract()
             
-            self.get_logger().info(f"Filtreleme sonrası {len(cluster_indices)} adet delik tespit edildi.")
+            self.get_logger().info(f"After filtering {len(cluster_indices)} number of holes detected!")
 
             hole_centroids = []
             for i, indices in enumerate(cluster_indices):
                 cluster = hole_cloud.extract(indices)
                 centroid = np.mean(np.asarray(cluster), axis=0)
                 hole_centroids.append(centroid.tolist())
-                self.get_logger().info(f"Delik #{i+1} Konumu: {centroid[0]:.3f}, {centroid[1]:.3f}, {centroid[2]:.3f}")
+                self.get_logger().info(f"Hole #{i+1} Location: {centroid[0]:.3f}, {centroid[1]:.3f}, {centroid[2]:.3f}")
                 
             return hole_centroids
 
 
 
     def pub_hole_markers(self, hole_centers: List[List[float]]) -> None:
-        """Tespit edilen delik merkezlerini RViz'de kırmızı kürelerle gösterir."""
         marker_array = MarkerArray()
         
         for idx, center in enumerate(hole_centers):
             marker = Marker()
             marker.header.frame_id = "base_link"
             marker.header.stamp = self.get_clock().now().to_msg()
-            marker.id = 1000 + idx # Düzlem markerlarıyla ID çakışmasın
+            marker.id = 1000 + idx 
             marker.type = Marker.SPHERE
             marker.action = Marker.ADD
             
@@ -445,12 +423,10 @@ class SurfaceDetection(Node):
             marker.pose.position.y = center[1]
             marker.pose.position.z = center[2]
             
-            # Marker boyutu (RViz'de görünürlük için 4cm çap)
             marker.scale.x = 0.04
             marker.scale.y = 0.04
             marker.scale.z = 0.04
             
-            # Renk: Parlak Kırmızı
             marker.color.r = 1.0
             marker.color.g = 0.0
             marker.color.b = 0.0
